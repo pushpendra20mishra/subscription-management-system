@@ -11,8 +11,8 @@ export function last4(cardNumber: string): string {
 export function detectBrand(cardNumber: string): CardBrand {
   const digits = digitsOnly(cardNumber);
   if (digits.startsWith('4')) return 'visa';
-  if (/^5[1-5]/.test(digits)) return 'mastercard';
-  if (digits.startsWith('34') || digits.startsWith('37')) return 'amex';
+  if (/^5[1-5]/.test(digits) || /^2[2-7]/.test(digits)) return 'mastercard';
+  if (/^3[47]/.test(digits)) return 'amex';
   return 'unknown';
 }
 

@@ -40,8 +40,19 @@ export function addMonthsClamped(date: IsoDate, months: number): IsoDate {
   return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
-export function addBillingPeriod(start: IsoDate, cycle: BillingCycle): IsoDate {
-  return cycle === 'monthly' ? addMonthsClamped(start, 1) : addMonthsClamped(start, 12);
+export function billingDay(date: IsoDate): number {
+  return Number(date.slice(8, 10));
+}
+
+export function addBillingPeriod(start: IsoDate, cycle: BillingCycle, anchorDay = billingDay(start)): IsoDate {
+  const months = cycle === 'monthly' ? 1 : 12;
+  const year = Number(start.slice(0, 4));
+  const month = Number(start.slice(5, 7));
+  const totalMonths = year * 12 + (month - 1) + months;
+  const nextYear = Math.floor(totalMonths / 12);
+  const nextMonth = (totalMonths % 12) + 1;
+  const clampedDay = Math.min(anchorDay, daysInMonth(nextYear, nextMonth));
+  return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
 export function isExpiredCard(expMonth: number, expYear: number, today: IsoDate): boolean {
