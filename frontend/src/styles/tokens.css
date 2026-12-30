@@ -1,0 +1,23 @@
+:root {
+  --color-primary: #1f2937;
+  --color-primary-hover: #111827;
+  --color-primary-soft: #e5e7eb;
+  --color-background: #f3f4f6;
+  --color-card: #ffffff;
+  --color-text: #111827;
+  --color-muted: #4b5563;
+  --color-border: #d1d5db;
+  --color-success: #166534;
+  --color-success-soft: #dcfce7;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fee2e2;
+  --radius-card: 6px;
+  --radius-button: 4px;
+  --space-card: 16px;
+  --space-section: 16px;
+  --container-width: 960px;
+  --font-sans: "Segoe UI", Tahoma, sans-serif;
+  --font-size-page: 24px;
+  --font-size-card: 16px;
+  --font-size-body: 14px;
+}

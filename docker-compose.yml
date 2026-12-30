@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: subscription-billing-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: billing
+      POSTGRES_PASSWORD: billing
+      POSTGRES_DB: subscription_billing
+    ports:
+      - "5433:5432"
+    volumes:
+      - billing_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U billing -d subscription_billing"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  billing_pgdata:

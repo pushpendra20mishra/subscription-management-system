@@ -1,0 +1,416 @@
+.page {
+  width: min(var(--container-width), calc(100% - 32px));
+  margin: 0 auto;
+  padding: 24px 0 40px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section);
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.page-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.page-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  padding: 8px 12px;
+  margin-bottom: -1px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.page-tab.is-active {
+  color: var(--color-text);
+  border-bottom-color: var(--color-text);
+}
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section);
+}
+
+.page-subtitle,
+.muted,
+.hint,
+.metric-label {
+  color: var(--color-muted);
+}
+
+.page-subtitle {
+  margin-top: 4px;
+}
+
+.billing-date {
+  color: var(--color-muted);
+  text-align: right;
+}
+
+.billing-date strong {
+  display: block;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.card {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.card-padded {
+  padding: var(--space-card);
+}
+
+.card-header,
+.subscription-banner-top,
+.payment-method-row,
+.modal-header,
+.modal-actions,
+.action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.card-header,
+.subscription-banner-top,
+.payment-method-row {
+  margin-bottom: 12px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  padding: 8px 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.btn-secondary {
+  background: #fff;
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.btn-danger {
+  background: var(--color-danger);
+  color: #fff;
+}
+
+.btn-danger-outline {
+  background: #fff;
+  border-color: #fecaca;
+  color: var(--color-danger);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge-success {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.badge-danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.segmented {
+  display: inline-flex;
+  width: fit-content;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.segmented button {
+  border: 0;
+  background: #fff;
+  color: var(--color-muted);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.segmented button.is-active {
+  background: var(--color-text);
+  color: #fff;
+}
+
+.segmented button:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.subscription-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.metric-label {
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.metric-value {
+  font-weight: 600;
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.plan-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #fff;
+}
+
+.plan-card.is-selected,
+.plan-card.is-current {
+  border-color: var(--color-primary);
+}
+
+.plan-select {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.plan-card h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.plan-price {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.plan-price span {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.plan-card ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--color-muted);
+}
+
+.plan-preview,
+.notice {
+  margin-top: 12px;
+  color: var(--color-text);
+}
+
+.hint {
+  margin: 8px 0 12px;
+}
+
+.checkout-actions {
+  margin-top: 12px;
+}
+
+.card-form,
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card-form {
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.card-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.field span {
+  font-weight: 500;
+}
+
+.field-control {
+  position: relative;
+}
+
+.field input {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-button);
+  padding: 8px 10px;
+  background: #fff;
+  color: var(--color-text);
+}
+
+.field input:focus {
+  outline: 2px solid #9ca3af;
+  border-color: var(--color-primary);
+}
+
+.card-form .field:first-child input {
+  padding-right: 64px;
+}
+
+.card-brand {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.invoice-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.invoice-table th,
+.invoice-table td {
+  text-align: left;
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.invoice-table td:nth-child(2) {
+  white-space: normal;
+}
+
+.invoice-table th {
+  color: var(--color-muted);
+  font-weight: 500;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.action-row,
+.modal-actions {
+  justify-content: flex-start;
+  margin-top: 12px;
+}
+
+.modal-actions {
+  justify-content: flex-end;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.4);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 20;
+}
+
+.modal {
+  width: min(440px, 100%);
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+
+.icon-button {
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.cancel-card {
+  border-color: #fecaca;
+}
+
+@media (max-width: 720px) {
+  .page-header,
+  .payment-method-row,
+  .card-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .page-tabs {
+    gap: 0;
+  }
+
+  .billing-date {
+    text-align: left;
+  }
+
+  .subscription-metrics,
+  .plan-grid,
+  .card-form-row {
+    grid-template-columns: 1fr;
+  }
+}
