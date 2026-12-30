@@ -1,86 +1,50 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '@/helpers/async-handler.js';
-import { badRequest } from '@/helpers/errors.js';
+import { asyncHandler } from '@/shared/async-handler.js';
+import { SubscriptionController } from '@/modules/subscriptions/subscription.controller.js';
 import type { SubscriptionService } from '@/modules/subscriptions/subscription.service.js';
-
-const subscribeSchema = z.object({
-  planId: z.string().min(1),
-  billingCycle: z.enum(['monthly', 'yearly']),
-  card: z.object({
-    number: z.string().min(1),
-    expMonth: z.number().int(),
-    expYear: z.number().int(),
-    cvv: z.string().min(1),
-  }),
-});
-
-const changePlanSchema = z.object({
-  planId: z.string().min(1),
-});
-
-const cancelSchema = z.object({
-  mode: z.enum(['immediate', 'period_end']),
-});
+import { idempotencyHeaderSchema, resourceSchema } from '@/shared/request-schema.js';
+import { validateResource } from '@/shared/validate-resource.js';
+import {
+  subscribeSchema,
+  changePlanSchema,
+  cancelSchema,
+  previewPlanChangeSchema,
+} from '@/modules/subscriptions/subscriptions.schema.js';
 
 export function createSubscriptionRouter(service: SubscriptionService): Router {
   const router = Router();
+  const controller = new SubscriptionController(service);
 
   router.post(
     '/',
-    asyncHandler(async (req, res) => {
-      const parsed = subscribeSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw badRequest('INVALID_SUBSCRIBE_REQUEST', 'Plan, billing cycle, and card details are required.');
-      }
-      const result = await service.subscribe({
-        ...parsed.data,
-        idempotencyKey: String(req.header('Idempotency-Key') ?? ''),
-      });
-      res.status(result.status).json(result.body);
-    }),
+    validateResource(resourceSchema(subscribeSchema, z.record(z.unknown()), z.record(z.unknown()), idempotencyHeaderSchema)),
+    asyncHandler(controller.subscribe),
   );
 
-  router.get(
-    '/current',
-    asyncHandler(async (_req, res) => {
-      res.json(await service.getCurrent());
-    }),
-  );
+  router.get('/current', asyncHandler(controller.getCurrent));
 
   router.get(
     '/:id/preview',
-    asyncHandler(async (req, res) => {
-      const planId = String(req.query.planId ?? '');
-      res.json(await service.previewPlanChange(String(req.params.id), planId));
-    }),
+    validateResource(resourceSchema(z.object({}), previewPlanChangeSchema, z.object({ id: z.string().min(1) }))),
+    asyncHandler(controller.previewPlanChange),
   );
 
   router.post(
     '/:id/change-plan',
-    asyncHandler(async (req, res) => {
-      const parsed = changePlanSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw badRequest('INVALID_PLAN_CHANGE', 'planId is required.');
-      }
-      const result = await service.changePlan(
-        String(req.params.id),
-        parsed.data.planId,
-        String(req.header('Idempotency-Key') ?? ''),
-      );
-      res.status(result.status).json(result.body);
-    }),
+    validateResource(resourceSchema(
+      changePlanSchema,
+      z.record(z.unknown()),
+      z.object({ id: z.string().min(1) }),
+      idempotencyHeaderSchema,
+    )),
+    asyncHandler(controller.changePlan),
   );
 
   router.post(
     '/:id/cancel',
-    asyncHandler(async (req, res) => {
-      const parsed = cancelSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw badRequest('INVALID_CANCEL_MODE', 'Cancel mode must be immediate or period_end.');
-      }
-      res.json(await service.cancel(String(req.params.id), parsed.data.mode));
-    }),
+    validateResource(resourceSchema(cancelSchema, z.record(z.unknown()), z.object({ id: z.string().min(1) }))),
+    asyncHandler(controller.cancel),
   );
 
   return router;
