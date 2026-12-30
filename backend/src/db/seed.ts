@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { config } from '@/config.js';
 import { pool } from '@/db/pool.js';
-import { isDirectRun } from '@/helpers/cli.js';
+import { isDirectRun } from '@/shared/cli.js';
 import { todayUtc } from '@/utils/dates.js';
 
 const PLANS = [

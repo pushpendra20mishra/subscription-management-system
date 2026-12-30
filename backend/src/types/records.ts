@@ -46,6 +46,7 @@ export interface SubscriptionRecord {
   nextRetryAt: string | null;
   paymentMethodId: string;
   cancelledAt: string | null;
+  billingAnchorDay: number;
   createdAt: string;
   updatedAt: string;
 }

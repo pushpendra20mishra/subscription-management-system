@@ -12,4 +12,5 @@ export const config = {
     process.env.DATABASE_URL ??
     'postgres://billing:billing@localhost:5433/subscription_billing',
   demoUserId: process.env.DEMO_USER_ID ?? 'user_demo',
+  nodeEnv: process.env.NODE_ENV ?? 'development',
 };

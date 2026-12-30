@@ -26,6 +26,7 @@ export interface SubscriptionRow {
   next_retry_at: string | null;
   payment_method_id: string;
   cancelled_at: string | null;
+  billing_anchor_day: number;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -65,6 +66,8 @@ export interface StoredTokenRow {
   brand: string;
   behavior: GatewayBehavior;
   successful_charges: number;
+  exp_month: number;
+  exp_year: number;
 }
 
 export interface StoredChargeRow {
