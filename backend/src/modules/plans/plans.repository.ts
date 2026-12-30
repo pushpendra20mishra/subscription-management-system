@@ -1,4 +1,4 @@
-import { mapPlan } from '@/helpers/db-mappers.js';
+import { mapPlan } from '@/shared/db-mappers.js';
 import type { PlanRecord } from '@/types/records.js';
 import type { PlanRow } from '@/types/rows.js';
 import type { Queryable } from '@/types/common.js';

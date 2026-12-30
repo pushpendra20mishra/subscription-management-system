@@ -1,26 +1,19 @@
 import { Router } from 'express';
-import { z } from 'zod';
-import { asyncHandler } from '@/helpers/async-handler.js';
-import { badRequest } from '@/helpers/errors.js';
+import { asyncHandler } from '@/shared/async-handler.js';
+import { BillingController } from '@/modules/billing/billing.controller.js';
 import type { BillingService } from '@/modules/billing/billing.service.js';
-
-const simulateSchema = z.object({
-  days: z.number().int().nonnegative().optional(),
-});
+import { resourceSchema } from '@/shared/request-schema.js';
+import { validateResource } from '@/shared/validate-resource.js';
+import { simulateSchema } from '@/modules/billing/billing.schema.js';
 
 export function createBillingRouter(service: BillingService): Router {
   const router = Router();
+  const controller = new BillingController(service);
 
   router.post(
     '/simulate',
-    asyncHandler(async (req, res) => {
-      const body = req.body ?? {};
-      const parsed = simulateSchema.safeParse(body);
-      if (!parsed.success) {
-        throw badRequest('INVALID_SIMULATE_REQUEST', 'days must be a non-negative integer when provided.');
-      }
-      res.json(await service.simulate(parsed.data));
-    }),
+    validateResource(resourceSchema(simulateSchema)),
+    asyncHandler(controller.simulate),
   );
 
   return router;

@@ -1,4 +1,4 @@
-import { mapInvoice } from '@/helpers/db-mappers.js';
+import { mapInvoice } from '@/shared/db-mappers.js';
 import type { Queryable } from '@/types/common.js';
 import type { InvoiceLineItem, InvoiceRecord } from '@/types/records.js';
 import type { InvoiceRow } from '@/types/rows.js';

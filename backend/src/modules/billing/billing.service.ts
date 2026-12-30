@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import type { SimulatedClock } from '@/clock.js';
+import type { SimulatedClock } from '@/utils/clock.js';
 import { config } from '@/config.js';
 import { withTransaction } from '@/db/transaction.js';
 import { addBillingPeriod } from '@/domain/dates.js';
@@ -12,10 +12,13 @@ import { simulatedTimestamp } from '@/utils/dates.js';
 import { createId } from '@/utils/ids.js';
 import { planPriceCents } from '@/utils/money.js';
 import { InvoicesRepository } from '@/modules/invoices/invoices.repository.js';
+import { PaymentMethodsRepository } from '@/modules/payment-methods/payment-methods.repository.js';
 import { PlansRepository } from '@/modules/plans/plans.repository.js';
 import { SubscriptionsRepository } from '@/modules/subscriptions/subscriptions.repository.js';
 
 export type { SimulateInput };
+
+const MAX_DUE_EVENT_STEPS = 500;
 
 export class BillingService {
   constructor(
@@ -25,13 +28,16 @@ export class BillingService {
   ) {}
 
   async simulate(input: SimulateInput) {
-    if (input.days !== undefined) {
-      await this.clock.advanceDays(input.days);
-    } else {
-      await this.advanceToNextEvent();
-    }
+    const processed = await withTransaction(this.db, async (client) => {
+      await this.clock.lock(client);
+      if (input.days !== undefined) {
+        await this.clock.advanceDays(input.days, client);
+      } else {
+        await this.advanceToNextEvent(client);
+      }
+      return this.processDueEvents(client);
+    });
 
-    const processed = await this.processDueEvents();
     return {
       currentDate: await this.clock.today(),
       subscription: processed.subscription,
@@ -39,9 +45,9 @@ export class BillingService {
     };
   }
 
-  private async advanceToNextEvent(): Promise<void> {
-    const today = await this.clock.today();
-    const subscription = await new SubscriptionsRepository(this.db).findOpenByUserId(config.demoUserId);
+  private async advanceToNextEvent(client: PoolClient): Promise<void> {
+    const today = await this.clock.today(client);
+    const subscription = await new SubscriptionsRepository(client).findOpenByUserId(config.demoUserId, true);
     if (!subscription) {
       return;
     }
@@ -49,43 +55,18 @@ export class BillingService {
     const nextEvent =
       subscription.status === 'past_due' ? subscription.nextRetryAt : subscription.currentPeriodEnd;
     if (nextEvent && nextEvent > today) {
-      await this.clock.setToday(nextEvent);
+      await this.clock.setToday(nextEvent, client);
     }
   }
 
-  private async processDueEvents(): Promise<{
+  private async processDueEvents(client: PoolClient): Promise<{
     subscription: SubscriptionRecord | null;
     invoices: InvoiceRecord[];
   }> {
     const invoices: InvoiceRecord[] = [];
 
-    for (let step = 0; step < 36; step += 1) {
-      const outcome = await withTransaction(this.db, async (client) => {
-        const subscriptions = new SubscriptionsRepository(client);
-        const open = await subscriptions.findOpenByUserId(config.demoUserId, true);
-        if (!open) {
-          return { done: true as const, subscription: null, invoice: null };
-        }
-
-        const today = await this.clock.today();
-        if (open.cancelAtPeriodEnd && today >= open.currentPeriodEnd) {
-          const cancelled = await this.cancelSubscription(subscriptions, open, today);
-          return { done: true as const, subscription: cancelled, invoice: null };
-        }
-
-        if (open.status === 'active' && today >= open.currentPeriodEnd) {
-          const result = await this.renew(client, subscriptions, open, today, 0);
-          return { done: false as const, ...result };
-        }
-
-        if (open.status === 'past_due' && open.nextRetryAt && today >= open.nextRetryAt) {
-          const result = await this.renew(client, subscriptions, open, today, open.retryCount + 1);
-          return { done: false as const, ...result };
-        }
-
-        return { done: true as const, subscription: open, invoice: null };
-      });
-
+    for (let step = 0; step < MAX_DUE_EVENT_STEPS; step += 1) {
+      const outcome = await this.processOneDueEvent(client);
       if (outcome.invoice) {
         invoices.push(outcome.invoice);
       }
@@ -94,8 +75,33 @@ export class BillingService {
       }
     }
 
-    const subscription = await new SubscriptionsRepository(this.db).findOpenByUserId(config.demoUserId);
-    return { subscription, invoices };
+    throw new Error('Billing simulation did not finish processing due events.');
+  }
+
+  private async processOneDueEvent(client: PoolClient) {
+    const subscriptions = new SubscriptionsRepository(client);
+    const open = await subscriptions.findOpenByUserId(config.demoUserId, true);
+    if (!open) {
+      return { done: true as const, subscription: null, invoice: null };
+    }
+
+    const today = await this.clock.today(client);
+    if (open.cancelAtPeriodEnd && today >= open.currentPeriodEnd) {
+      const cancelled = await this.cancelSubscription(subscriptions, open, today);
+      return { done: true as const, subscription: cancelled, invoice: null };
+    }
+
+    if (open.status === 'active' && today >= open.currentPeriodEnd) {
+      const result = await this.renew(client, subscriptions, open, today, 0);
+      return { done: false as const, ...result };
+    }
+
+    if (open.status === 'past_due' && open.nextRetryAt && today >= open.nextRetryAt) {
+      const result = await this.renew(client, subscriptions, open, today, open.retryCount + 1);
+      return { done: false as const, ...result };
+    }
+
+    return { done: true as const, subscription: open, invoice: null };
   }
 
   private async renew(
@@ -112,7 +118,7 @@ export class BillingService {
       throw new Error(`Plan ${nextPlanId} is missing`);
     }
 
-    const paymentMethod = await subscriptions.getPaymentMethod(subscription.paymentMethodId);
+    const paymentMethod = await new PaymentMethodsRepository(client).getById(subscription.paymentMethodId);
     if (!paymentMethod) {
       throw new Error('Payment method is missing');
     }
@@ -156,7 +162,7 @@ export class BillingService {
         pendingPlanId: null,
         status: 'active',
         currentPeriodStart: periodStart,
-        currentPeriodEnd: addBillingPeriod(periodStart, subscription.billingCycle),
+        currentPeriodEnd: addBillingPeriod(periodStart, subscription.billingCycle, subscription.billingAnchorDay),
         retryCount: 0,
         renewalFailedOn: null,
         nextRetryAt: null,
