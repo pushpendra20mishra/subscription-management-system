@@ -1,4 +1,4 @@
-import { conflict } from '@/helpers/errors.js';
+import { conflict } from '@/shared/errors.js';
 import type { Queryable } from '@/types/common.js';
 import type { IdempotencyRow } from '@/types/rows.js';
 import type { ServiceResult } from '@/types/requests.js';

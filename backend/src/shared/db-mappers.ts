@@ -36,6 +36,7 @@ export function mapSubscription(row: SubscriptionRow): SubscriptionRecord {
     nextRetryAt: row.next_retry_at ? toIsoDate(row.next_retry_at) : null,
     paymentMethodId: row.payment_method_id,
     cancelledAt: row.cancelled_at ? toIsoDate(row.cancelled_at) : null,
+    billingAnchorDay: row.billing_anchor_day,
     createdAt: toIsoTimestamp(row.created_at),
     updatedAt: toIsoTimestamp(row.updated_at),
   };
