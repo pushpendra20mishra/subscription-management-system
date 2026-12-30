@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
-import type { SimulatedClock } from '@/clock.js';
+import type { SimulatedClock } from '@/utils/clock.js';
 import { isExpiredCard } from '@/domain/dates.js';
-import { badRequest, conflict } from '@/helpers/errors.js';
+import { badRequest, conflict } from '@/shared/errors.js';
 import type { Queryable } from '@/types/common.js';
 import type {
   ChargeRequest,
@@ -25,7 +25,7 @@ export class MockPaymentGateway implements PaymentGateway {
   async tokenize(request: TokenizeRequest, db: Queryable = this.db): Promise<TokenizeResult> {
     const number = digitsOnly(request.number);
     const brand = detectBrand(number);
-    const today = await this.clock.today();
+    const today = await this.clock.today(db);
 
     if (!luhnValid(number)) {
       throw badRequest('INVALID_CARD', 'Card number is invalid.');
@@ -33,7 +33,7 @@ export class MockPaymentGateway implements PaymentGateway {
     if (!Number.isInteger(request.expMonth) || request.expMonth < 1 || request.expMonth > 12) {
       throw badRequest('INVALID_EXPIRY', 'Expiry month must be between 1 and 12.');
     }
-    if (!Number.isInteger(request.expYear) || request.expYear < 2000) {
+    if (!Number.isInteger(request.expYear) || request.expYear < 2000 || request.expYear > 2100) {
       throw badRequest('INVALID_EXPIRY', 'Expiry year is invalid.');
     }
     if (isExpiredCard(request.expMonth, request.expYear, today)) {
@@ -46,9 +46,17 @@ export class MockPaymentGateway implements PaymentGateway {
     const token = createId('tok');
     await db.query(
       `INSERT INTO gateway_payment_methods
-        (token, last4, brand, behavior, successful_charges, created_at)
-       VALUES ($1, $2, $3, $4, 0, $5)`,
-      [token, last4(number), brand, behaviorForCard(number), simulatedTimestamp(today)],
+        (token, last4, brand, behavior, successful_charges, exp_month, exp_year, created_at)
+       VALUES ($1, $2, $3, $4, 0, $5, $6, $7)`,
+      [
+        token,
+        last4(number),
+        brand,
+        behaviorForCard(number),
+        request.expMonth,
+        request.expYear,
+        simulatedTimestamp(today),
+      ],
     );
 
     return {
@@ -100,27 +108,56 @@ export class MockPaymentGateway implements PaymentGateway {
       throw badRequest('UNKNOWN_PAYMENT_METHOD', 'Payment method token was not found.');
     }
 
-    const failed = this.shouldFail(method);
+    const today = await this.clock.today(db);
+    const expired = isExpiredCard(method.exp_month, method.exp_year, today);
+    const failed = expired || this.shouldFail(method);
     const status = failed ? 'failed' : 'succeeded';
-    const failureReason = failed ? 'card_declined' : null;
+    const failureReason = expired ? 'card_expired' : failed ? 'card_declined' : null;
     const id = createId('ch');
-    const today = await this.clock.today();
 
-    await db.query(
-      `INSERT INTO gateway_charges
-        (id, idempotency_key, request_fingerprint, amount_cents, payment_method_token, status, failure_reason, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [
-        id,
-        request.idempotencyKey,
-        nextFingerprint,
-        request.amountCents,
-        request.paymentMethodToken,
-        status,
-        failureReason,
-        simulatedTimestamp(today),
-      ],
-    );
+    try {
+      await db.query(
+        `INSERT INTO gateway_charges
+          (id, idempotency_key, request_fingerprint, amount_cents, payment_method_token, status, failure_reason, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          id,
+          request.idempotencyKey,
+          nextFingerprint,
+          request.amountCents,
+          request.paymentMethodToken,
+          status,
+          failureReason,
+          simulatedTimestamp(today),
+        ],
+      );
+    } catch (error) {
+      if (!isUniqueViolation(error)) {
+        throw error;
+      }
+
+      const raced = await db.query<StoredChargeRow>(
+        'SELECT * FROM gateway_charges WHERE idempotency_key = $1',
+        [request.idempotencyKey],
+      );
+      const existingCharge = raced.rows[0];
+      if (!existingCharge) {
+        throw error;
+      }
+      if (existingCharge.request_fingerprint !== nextFingerprint) {
+        throw conflict(
+          'IDEMPOTENCY_CONFLICT',
+          'This idempotency key was already used with a different charge payload.',
+        );
+      }
+      return {
+        id: existingCharge.id,
+        status: existingCharge.status,
+        amountCents: existingCharge.amount_cents,
+        failureReason: existingCharge.failure_reason,
+        replayed: true,
+      };
+    }
 
     if (!failed) {
       await db.query(
@@ -143,4 +180,8 @@ export class MockPaymentGateway implements PaymentGateway {
     if (method.behavior === 'fail_after_first' && method.successful_charges >= 1) return true;
     return false;
   }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === '23505');
 }
