@@ -41,6 +41,15 @@ describe('dates', () => {
     expect(addBillingPeriod('2026-03-15', 'yearly')).toBe('2027-03-15');
   });
 
+  it('keeps the original billing day after a month-end clamp', () => {
+    expect(addBillingPeriod('2026-02-28', 'monthly', 31)).toBe('2026-03-31');
+  });
+
+  it('restores 29 February on the next leap year', () => {
+    expect(addBillingPeriod('2025-02-28', 'yearly', 29)).toBe('2026-02-28');
+    expect(addBillingPeriod('2027-02-28', 'yearly', 29)).toBe('2028-02-29');
+  });
+
   it('treats a card as expired after its expiry month', () => {
     expect(isExpiredCard(1, 2026, '2026-02-01')).toBe(true);
   });

@@ -19,6 +19,10 @@ describe('cards', () => {
     expect(detectBrand('4242424242424242')).toBe('visa');
   });
 
+  it('detects a 2-series Mastercard', () => {
+    expect(detectBrand('2223000048400011')).toBe('mastercard');
+  });
+
   it('returns the last four digits', () => {
     expect(last4('4242 4242 4242 4242')).toBe('4242');
   });

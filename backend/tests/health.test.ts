@@ -18,7 +18,11 @@ describe('health and seed data', () => {
   it('reports a healthy database connection', async () => {
     const response = await request(createApp(pool)).get('/api/health');
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: 'ok' });
+    expect(response.body).toEqual({
+      status: 'ok',
+      databaseStatus: 'healthy',
+      appStatus: 'healthy',
+    });
   });
 
   it('exposes the simulated clock', async () => {

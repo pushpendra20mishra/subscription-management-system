@@ -31,6 +31,31 @@ describe('POST /api/gateway/tokens', () => {
     expect(response.body.cvv).toBeUndefined();
   });
 
+  it('detects a 2-series Mastercard', async () => {
+    const response = await request(createApp(pool)).post('/api/gateway/tokens').send({
+      number: '2223000048400011',
+      expMonth: 12,
+      expYear: 2030,
+      cvv: '123',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body.brand).toBe('mastercard');
+    expect(response.body.last4).toBe('0011');
+  });
+
+  it('rejects an expiry year after 2100', async () => {
+    const response = await request(createApp(pool)).post('/api/gateway/tokens').send({
+      number: '4242424242424242',
+      expMonth: 12,
+      expYear: 2101,
+      cvv: '123',
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_EXPIRY');
+  });
+
   it('rejects an invalid card number', async () => {
     const response = await request(createApp(pool)).post('/api/gateway/tokens').send({
       number: '4242424242424241',

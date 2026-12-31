@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
-import { SimulatedClock } from '@/clock.js';
+import { SimulatedClock } from '@/utils/clock.js';
 import { MockPaymentGateway } from '@/gateway/mock-payment-gateway.js';
 import { createTestPool } from '../helpers.js';
 
@@ -109,6 +109,22 @@ describe('mock payment gateway', () => {
 
     expect(second.replayed).toBe(true);
     expect(second.id).toBe(first.id);
+    expect(charges.rowCount).toBe(1);
+  });
+
+  it('replays one charge when two requests share an idempotency key', async () => {
+    const method = await gateway.tokenize(successCard);
+    const request = {
+      amountCents: 1800,
+      paymentMethodToken: method.token,
+      idempotencyKey: 'charge-concurrent-1',
+    };
+
+    const [first, second] = await Promise.all([gateway.charge(request), gateway.charge(request)]);
+    const charges = await pool.query('SELECT id FROM gateway_charges');
+
+    expect(first.id).toBe(second.id);
+    expect([first.replayed, second.replayed].filter(Boolean)).toHaveLength(1);
     expect(charges.rowCount).toBe(1);
   });
 

@@ -181,4 +181,25 @@ describe('subscribe and invoices', () => {
     const invoices = await request(app).get('/api/invoices');
     expect(invoices.body.invoices).toHaveLength(1);
   });
+
+  it('replays the same subscribe result when two requests share an idempotency key', async () => {
+    const app = createApp(pool);
+    const sendCheckout = () =>
+      request(app)
+        .post('/api/subscriptions')
+        .set('Idempotency-Key', 'sub-concurrent')
+        .send(successCheckout);
+
+    const [first, second] = await Promise.all([sendCheckout(), sendCheckout()]);
+    const statuses = [first.status, second.status].sort();
+
+    expect(statuses).toEqual([201, 201]);
+    expect(first.body.subscription.id).toBe(second.body.subscription.id);
+
+    const current = await request(app).get('/api/subscriptions/current');
+    expect(current.body.subscription.id).toBe(first.body.subscription.id);
+
+    const invoices = await request(app).get('/api/invoices');
+    expect(invoices.body.invoices).toHaveLength(1);
+  });
 });
