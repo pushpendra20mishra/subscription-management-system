@@ -1,119 +1,118 @@
 # Design Decisions
 
-Notes on schema, billing rules, retries, and trade-offs.
+This file covers the choices behind the billing flow: schema, API, states, proration, retries, and the mock gateway.
 
-## Schema and relationships
+## Schema
 
-Money is stored as integer cents. Dates that represent a billing day are stored as `DATE` and returned as `YYYY-MM-DD`.
+Money is stored in integer cents. A `$10.00` plan is `1000`. Billing days are `DATE` values and come back as `YYYY-MM-DD`, so the clock does not shift with timezone.
 
-| Table | Role |
+There is one demo user, `user_demo`. The assignment allows that, and login is out of scope.
+
+| Table | What it stores |
 | --- | --- |
-| `users` | Single hardcoded demo user, `user_demo`. |
-| `plans` | Seeded Basic, Pro, and Enterprise prices, ranks, and features. |
-| `payment_methods` | Gateway token, last4, brand, and expiry. Full card numbers and CVV values are never stored. |
-| `subscriptions` | Current plan, cycle, status, period dates, pending downgrade, cancel flag, and retry fields. |
-| `invoices` | Date, amount, status, and description for every payment attempt. `subscription_id` is null when the first checkout payment fails. |
-| `invoice_items` | Line items. Upgrade invoices store an unused-plan credit and a remaining-plan charge. |
-| `gateway_payment_methods` | Mock gateway tokens and deterministic failure behavior. |
-| `gateway_charges` | One charge result per idempotency key. |
-| `simulation_clock` | Application-wide current date. All billing logic reads this clock. |
-| `api_idempotency` | Replays subscribe and plan-change responses for a repeated `Idempotency-Key`. |
+| `users` | The demo user. |
+| `plans` | Basic, Pro, Enterprise. Monthly and yearly prices, rank, features. |
+| `payment_methods` | Gateway token, last4, brand, expiry. No full card number or CVV. |
+| `subscriptions` | Current plan, cycle, status, period dates, billing day, pending downgrade, cancel flag, retry fields. |
+| `invoices` | Date, amount, status, description. `subscription_id` is empty when the first checkout payment fails. |
+| `invoice_items` | Line items. An upgrade invoice has a credit line and a charge line. |
+| `gateway_payment_methods` | Mock tokens and the card's success/fail behavior. |
+| `gateway_charges` | One row per charge idempotency key. |
+| `api_idempotency` | Saved subscribe and plan-change responses for a repeated `Idempotency-Key`. |
+| `simulation_clock` | The single application date used by billing. |
 
-Relationships:
+A user can have many old subscriptions, but only one open one. Open means `active` or `past_due`. That rule is a partial unique index on `user_id`.
 
-- A user has many payment methods and invoices.
-- A user may have many historical subscriptions, but only one open subscription. Open means `active` or `past_due`. This is enforced with a partial unique index.
-- A subscription belongs to one plan and one payment method.
-- An invoice may belong to one subscription and has one or more invoice items.
+`plans.rank` decides upgrade vs downgrade. Basic is 1, Pro is 2, Enterprise is 3.
 
-`plans.rank` is used to classify a change as an upgrade or a downgrade. Higher rank means a higher plan.
+A few database checks back this up: plan prices must be positive, `last4` must be 4 digits, a period must end after it starts, `retry_count` stays between 0 and 3, and a gateway charge must point at a stored token.
 
-## State model
+## API
 
-Subscription status is one of `active`, `past_due`, or `cancelled`.
+The API is REST and always acts as the demo user.
+
+- `GET /api/plans`, `GET /api/subscriptions/current`, `GET /api/invoices`, `GET /api/clock`
+- `POST /api/subscriptions` for checkout
+- `POST /api/subscriptions/:id/change-plan` for upgrade or downgrade
+- `POST /api/subscriptions/:id/cancel` with `immediate` or `period_end`
+- `POST /api/billing/simulate` to move the clock and run due billing
+- `PUT /api/payment-method` to replace the card on file
+
+Checkout and plan change need an `Idempotency-Key` header. A declined card returns `402`. A second open subscription, or the same idempotency key with a different body, returns `409`. Bad input returns `400`.
+
+The gateway is a separate module. Checkout sends the card there, gets a token back, then charges the token. PAN and CVV are not stored on the billing side.
+
+Subscribe, upgrade, and renewal write the charge, subscription, and invoice in one transaction. If the subscription insert fails, the charge rolls back with it.
+
+## Subscription states
+
+Status is only `active`, `past_due`, or `cancelled`.
 
 ```text
-checkout success          -> active
-renewal payment fails     -> past_due
-retry payment succeeds    -> active
-retries exhausted         -> cancelled
-cancel immediately        -> cancelled
-cancel at period end      -> stays active until period end, then cancelled
-past-due cancel           -> cancelled immediately, retries stop
+checkout paid              -> active
+renewal failed             -> past_due
+retry paid                 -> active
+third retry failed         -> cancelled
+cancel now                 -> cancelled
+cancel at period end       -> stays active until the period ends, then cancelled
+cancel while past due      -> cancelled immediately, retries stop
 ```
 
-`cancel_at_period_end` is a flag, not a separate status. The subscription remains `active` until the simulated date reaches `current_period_end`.
+`cancel_at_period_end` is a flag. The subscription stays `active` until the simulated date reaches `current_period_end`.
 
-Illegal transitions are rejected by the domain state machine. A cancelled subscription cannot become active again. A new checkout is required.
+A cancelled subscription cannot go back to `active`. The user has to check out again. Illegal transitions are rejected in `backend/src/domain/subscription-state.ts`.
 
-## API design
+## Proration
 
-The API is REST and uses a single demo user. There is no authentication.
-
-- Reads are `GET` endpoints for plans, the current subscription, invoices, and the clock.
-- Checkout, plan change, cancel, and billing simulation are `POST` endpoints.
-- Card replacement is `PUT /api/payment-method`.
-- Subscribe and upgrade require an `Idempotency-Key` header so a retried client request does not create a second subscription or a second upgrade charge.
-
-Failed payments return `402`. Conflicting state, such as a second open subscription or a reused idempotency key with a different payload, returns `409`. Validation errors return `400`.
-
-The mock gateway is a separate module. Application code tokenizes a card, then charges the token. Routes never persist the PAN or CVV. Subscribe, upgrade, and renewal charges run in the same database transaction as the subscription and invoice writes, so a failed persist rolls the charge back.
-
-## Proration formula
-
-Upgrades take effect immediately. The current period end date does not change.
+Upgrades apply immediately. The period end date stays the same. The user pays only for the unused part of the current cycle.
 
 ```text
-totalDays      = periodEnd - periodStart
-remainingDays  = max(0, periodEnd - asOfDate)
-fraction       = remainingDays / totalDays
+totalDays       = periodEnd - periodStart
+remainingDays   = max(0, periodEnd - today)
+fraction        = remainingDays / totalDays
 
-unusedCredit   = round(oldPrice * fraction)
+unusedCredit    = round(oldPrice * fraction)
 remainingCharge = round(newPrice * fraction)
-amountDue      = remainingCharge - unusedCredit
+amountDue       = remainingCharge - unusedCredit
 ```
 
-Each money amount is rounded to the nearest cent independently. If the upgrade payment fails, the user stays on the old plan and a failed proration invoice is stored.
+Each of those money amounts is rounded to the nearest cent on its own. If the upgrade charge fails, the plan does not change and a failed proration invoice is stored.
 
-### Worked example
-
-Basic monthly is `$10.00` (1000 cents). Pro monthly is `$30.00` (3000 cents). A monthly subscription starts on `2026-01-01` and ends on `2026-02-01`, so `totalDays = 31`.
-
-On `2026-01-16`, `remainingDays = 16`.
+Example: Basic monthly is `$10.00`, Pro monthly is `$30.00`. The period is `2026-01-01` to `2026-02-01`, so there are 31 days. On `2026-01-16`, 16 days remain.
 
 ```text
-unusedCredit    = round(1000 * 16 / 31) = round(516.129) = 516
-remainingCharge = round(3000 * 16 / 31) = round(1548.387) = 1548
-amountDue       = 1548 - 516 = 1032 cents = $10.32
+unusedCredit    = round(1000 * 16 / 31) = 516
+remainingCharge = round(3000 * 16 / 31) = 1548
+amountDue       = 1032 cents = $10.32
 ```
 
-The upgrade invoice stores two line items: a Basic credit of `-516` and a Pro charge of `1548`. The subscription stays on the same period, `2026-01-01` to `2026-02-01`.
+The invoice stores `-516` as the Basic credit and `1548` as the Pro charge. On the first day of the period the fraction is 1, so the user pays the full price difference.
 
-On the first day of the period, the fraction is `1`, so the amount due is the full price difference.
+Checkout stores the original billing day. If that day does not exist in a later month, the period ends on the last day of that month, then returns to the original day when it exists. A subscription that starts on 31 January renews to 28 February, then 31 March.
 
 ## Downgrade timing
 
-Downgrades take effect at the end of the current billing cycle.
+Downgrades wait until the next renewal.
 
-The user has already paid for the current period. Applying the cheaper plan immediately would require a refund or an account credit balance. Scheduling the change with `pending_plan_id` keeps the current cycle intact: the user keeps the current plan until renewal, then the next invoice uses the new plan and price.
+The current cycle is already paid. Switching to the cheaper plan immediately would need a refund or a credit balance. `pending_plan_id` keeps the current plan until renewal, then the next invoice uses the new plan and price.
 
-This is a deliberate trade-off. The user does not receive unused-time credit on a downgrade. The benefit is simpler money movement and no partial refunds.
+The cost of this choice is that the user does not get unused-time credit on a downgrade. The gain is that money movement stays simple.
 
-Plan changes are blocked while a subscription is `past_due`, and also after cancellation has been scheduled for period end.
+Plan changes are blocked while the subscription is `past_due`, and also after cancel-at-period-end is set. If a pending downgrade is waiting and the renewal payment fails, the current plan and the pending plan both stay as they are until a later payment succeeds.
 
 ## Cancellation
 
-- Immediate cancel sets status to `cancelled` at once. There is no refund for unused days.
-- Period-end cancel sets `cancel_at_period_end`. Access continues until the current period ends. Simulation then cancels the subscription and does not charge a renewal.
-- Cancel while `past_due` is always immediate, because the renewal payment has already failed.
+Immediate cancel sets status to `cancelled` at once. Unused days are not refunded. That keeps cancel separate from proration.
 
-No refund on immediate cancel is an assumption. It keeps cancellation independent of proration and credit balances.
+Cancel at period end sets `cancel_at_period_end` and clears any pending downgrade. Access continues until the period ends. Simulation then cancels the subscription and does not charge a renewal.
 
-## Retry and dunning policy
+If the subscription is already `past_due`, cancel is immediate either way, because the renewal payment has already failed.
 
-A failed renewal moves the subscription to `past_due` and writes a failed invoice. The current plan stays in place. A pending downgrade remains pending until a renewal or retry payment succeeds.
+## Retry policy
 
-Retries run 1, 3, and 5 days after the original failure date:
+A failed renewal moves the subscription to `past_due` and writes a failed invoice. The current plan stays in place.
+
+Retries run 1, 3, and 5 days after the original failure:
 
 ```text
 failure on 2026-02-01
@@ -122,63 +121,44 @@ retry 2 on 2026-02-04
 retry 3 on 2026-02-06
 ```
 
-Each failed retry writes another failed invoice and increments `retry_count`. If the third retry fails, the subscription is cancelled automatically.
+Each failed retry writes another failed invoice. If the third retry fails, the subscription is cancelled.
 
-A successful retry restores `active`, starts a new period from the original failure date, and clears retry fields. The card on file can be updated while the subscription is past due. The next simulation then charges the new card.
+A successful retry sets status back to `active`, starts a new period from the original failure date, and clears the retry fields. The card can be updated while past due. The next simulation charges the new card. If the saved card has expired on the simulated clock, the charge fails.
 
-## Mock gateway, failure triggers, and idempotency
+`POST /api/billing/simulate` with `{}` jumps to the next period end or retry date, then processes what is due. `{ "days": 15 }` moves the clock 15 days and then processes due work, including catch-up events if the jump crossed more than one date. Invoice dates use the scheduled billing day, even if the clock jumped past that day. Simulation locks the clock row so two overlapping calls cannot move the date twice.
 
-The gateway exposes `tokenize` and `charge`.
+Due work runs in this order:
 
-Failure triggers are determined by the card number at tokenization time:
-
-| Card | Behavior |
-| --- | --- |
-| `4242424242424242` | Charges succeed. |
-| Any valid card ending in `0002` | Every charge fails. |
-| Any valid card ending in `0341` | The first charge succeeds. Later charges fail. |
-
-The `0341` card is the renewal-failure demo: checkout succeeds, the next renewal fails, and the subscription becomes past due.
-
-Idempotency:
-
-- Each charge stores the idempotency key, a fingerprint of token plus amount, and the result.
-- The same key and the same payload return the original result and do not charge again.
-- The same key and a different payload return `409 IDEMPOTENCY_CONFLICT`.
-- Renewal charges use a deterministic key: `renewal:{subscriptionId}:{periodStart}:{attempt}`.
-
-Subscribe and plan-change requests also store the API response against `Idempotency-Key`, so a client retry returns the original outcome.
-
-## Billing simulation
-
-The application date comes from `simulation_clock`, not the machine clock.
-
-`POST /api/billing/simulate`:
-
-- `{ "days": 15 }` advances the clock by 15 days, then processes events that are now due.
-- `{}` jumps to the next event date, either the period end or the next retry date, then processes due events.
-
-Due-event order:
-
-1. If cancel-at-period-end is set and the period has ended, cancel with no charge.
+1. Cancel if period-end cancel is set and the period has ended. No renewal charge.
 2. If the subscription is active and the period has ended, apply any pending downgrade and charge the renewal.
 3. If the subscription is past due and a retry date has arrived, charge the retry.
 
-A successful renewal extends `current_period_start` to the previous period end and writes a paid invoice. A failed renewal writes a failed invoice and moves the subscription to `past_due`.
+## Mock gateway and idempotency
 
-## Known limitations
+Cards decide the result at tokenize time:
 
-- There is one hardcoded demo user and no login.
-- Payments are mocked. No real processor is called.
-- The billing cycle cannot be changed after checkout. Only the plan can change.
+| Card | Result |
+| --- | --- |
+| `4242424242424242` | Charges succeed. |
+| Any valid card ending in `0002` | Every charge fails. |
+| Any valid card ending in `0341` | First charge succeeds. Later charges fail. |
+
+`0002` is the checkout-failure card. `0341` is the renewal-failure card: subscribe works, the next renewal fails, and the subscription becomes past due.
+
+Each charge stores the idempotency key, a fingerprint of token plus amount, and the result.
+
+- Same key and same payload: return the original result, do not charge again.
+- Same key and different payload: `409 IDEMPOTENCY_CONFLICT`.
+- Renewal keys look like `renewal:{subscriptionId}:{periodStart}:{attempt}`.
+
+Subscribe and plan-change also save the API response against `Idempotency-Key`, so a client retry gets the original outcome. Those writes lock the user or subscription row first, then look up the key, so two in-flight requests with the same key cannot both create a charge.
+
+## Trade-offs and limits
+
+- One hardcoded user, no login.
+- Mock payments only.
+- Billing cycle cannot change after checkout. Only the plan can change.
 - Immediate cancel and downgrade do not create refunds or credits.
-- Invoice history returns date, amount, status, and description. Line items are stored but not listed by the invoice API.
-- The simulated clock is global, which is enough for this single-user demo.
-- Currency is USD only. Taxes, coupons, email, and SMS are out of scope.
-
-## Out of scope
-
-- Real payment providers
-- Authentication
-- Email or SMS notifications
-- Coupons, taxes, and multi-currency
+- Invoice API returns date, amount, status, and description. Line items are stored, but not listed on that endpoint.
+- The simulated clock is global. That is enough for this single-user demo.
+- USD only. Taxes, coupons, email, and SMS are out of scope.

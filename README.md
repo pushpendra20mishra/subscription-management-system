@@ -93,10 +93,12 @@ npm run db:reset
 
 1. Open http://localhost:5173.
 2. Open the **Plans** tab, choose monthly or yearly billing, and select a plan.
-3. Enter a test card and click **Pay and subscribe**.
-4. Use **Subscription** to update the card or cancel, and **Plans** to upgrade or schedule a downgrade. Upgrade, downgrade, and cancel ask for confirmation first.
+3. Enter a test card and click **Pay and subscribe**. Confirm the amount before the charge is sent.
+4. Use **Subscription** to update the card or cancel, and **Plans** to upgrade or schedule a downgrade. Pay, upgrade, downgrade, cancel, next billing, and Advance 15 days ask for confirmation first.
 5. Open **Simulation** and use **Run next billing event** or **Advance 15 days**.
 6. Open **Invoices**. Each invoice shows status, amount, description, and date.
+
+While a subscription is past due, the Subscription tab shows **Next retry date** instead of the period end.
 
 A successful checkout creates an active subscription and a paid invoice. A declined card shows an error and does not create a subscription.
 
@@ -110,11 +112,11 @@ Use any future expiry and a 3-digit CVV.
 | `4000000000000002` | Payment always fails. |
 | `4000000000000341` | First charge succeeds. Later charges fail. |
 
-`4000000000000002` is the checkout-failure card. `4000000000000341` is the renewal-failure card: subscribe succeeds, the next renewal moves the subscription to past due.
+Any Luhn-valid card ending in `0002` always fails. Any Luhn-valid card ending in `0341` succeeds once, then fails. `4000000000000002` is the checkout-failure card. `4000000000000341` is the renewal-failure card: subscribe succeeds, the next renewal moves the subscription to past due. A saved card that expires on the simulated clock also fails later charges.
 
 ## Domain Rules
 
-- Dates use `YYYY-MM-DD` and clamp month-end, so 31 January plus one month becomes 28 or 29 February.
+- Dates use `YYYY-MM-DD` and clamp month-end, so 31 January plus one month becomes 28 or 29 February. Later renewals keep the original billing day, so 28 February can become 31 March.
 - Money is integer cents. Proration rounds each amount to the nearest cent.
 - Upgrade proration uses `remainingDays / totalDays`. The unused old-plan amount is credited, the remaining new-plan amount is charged, and the period end stays the same.
 - Downgrades set a pending plan and apply at the next renewal.
@@ -205,7 +207,7 @@ curl -X POST http://localhost:4000/api/billing/simulate \
   -d "{}"
 ```
 
-Send `{ "days": 15 }` to advance the clock by 15 days, or `{}` to jump to the next billing event. Due renewals, scheduled cancellations, and retries are then processed. A successful renewal extends the subscription and writes a paid invoice. A failed renewal moves the subscription to `past_due`.
+Send `{ "days": 15 }` to advance the clock by 15 days, or `{}` to jump to the next billing event. Due renewals, scheduled cancellations, and retries are then processed, including more than one event if the clock jumped past several dates. A successful renewal extends the subscription and writes a paid invoice. A failed renewal moves the subscription to `past_due`.
 
 ### Invoices
 
@@ -221,7 +223,7 @@ Each invoice includes date, amount, status, and description. Invoices are create
 npm test
 ```
 
-The suite covers domain rules, gateway idempotency, checkout success and failure, upgrades, downgrades, cancellation, renewals, retries, and automatic cancellation.
+The suite covers domain rules, gateway idempotency, checkout success and failure, upgrades, downgrades, cancellation, renewals, retries, automatic cancellation, yearly billing, card updates, month-end billing days, expired cards, and the subscription date labels used by the UI.
 
 ## Assumptions
 
