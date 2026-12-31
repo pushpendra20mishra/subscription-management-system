@@ -4,13 +4,13 @@
     "backend": {
       "root": "backend",
       "framework": "express",
-      "entrypoint": "dist/index.js",
+      "entrypoint": "app.js",
       "installCommand": "npm install",
       "buildCommand": "npm run build",
       "devCommand": "npm run dev",
       "functions": {
-        "dist/index.js": {
-          "includeFiles": "{src,dist}/db/schema.sql"
+        "app.js": {
+          "includeFiles": "{src,dist}/**"
         }
       }
     },
