@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
-import { createApp } from '@/app.js';
+import { createApp } from '@/create-app.js';
 import { createTestPool } from '../helpers.js';
 
 describe('POST /api/gateway/tokens', () => {

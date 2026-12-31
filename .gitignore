@@ -2,8 +2,7 @@ node_modules/
 dist/
 build/
 coverage/
-.env
-.env.*
+.env*
 !.env.example
 *.log
 .DS_Store
@@ -13,3 +12,4 @@ Thumbs.db
 .vscode/
 backend/dist/
 frontend/dist/
+.vercel

@@ -1,5 +1,5 @@
 import express from 'express';
-import { createApp } from '@/app.js';
+import { createApp } from '@/create-app.js';
 import { config } from '@/config.js';
 import { migrate } from '@/db/migrate.js';
 import { pool } from '@/db/pool.js';
