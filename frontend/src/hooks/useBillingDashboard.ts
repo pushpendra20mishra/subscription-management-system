@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { apiRequest, jsonHeaders } from '@/helpers/api';
+import { ApiError, apiRequest, jsonHeaders } from '@/helpers/api';
 import { apiPaths } from '@/helpers/api-paths';
 import { findPlanById, isPlanChangeBlocked } from '@/helpers/billing';
 import { invalidateDashboardSnapshot, loadDashboardSnapshot } from '@/helpers/dashboard';
@@ -21,6 +21,10 @@ function errorMessage(caught: unknown, fallback: string): string {
   return caught instanceof Error ? caught.message : fallback;
 }
 
+function shouldKeepIdempotencyKey(caught: unknown): boolean {
+  return !(caught instanceof ApiError) || caught.status >= 500;
+}
+
 export function useBillingDashboard() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [currentDate, setCurrentDate] = useState('');
@@ -31,9 +35,13 @@ export function useBillingDashboard() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [preview, setPreview] = useState<PlanPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const checkoutKeyRef = useRef<string | null>(null);
+  const planChangeKeyRef = useRef<string | null>(null);
+  const planChangeTargetRef = useRef<string | null>(null);
 
   const selectedPlan = useMemo(() => findPlanById(plans, selectedPlanId), [plans, selectedPlanId]);
   const currentPlan = useMemo(
@@ -50,8 +58,14 @@ export function useBillingDashboard() {
     setInvoices(snapshot.invoices);
     setCurrentDate(snapshot.currentDate);
 
-    if (snapshot.subscription) {
-      setCycle(snapshot.subscription.billingCycle);
+    const openSubscription = snapshot.subscription;
+    if (openSubscription) {
+      setCycle(openSubscription.billingCycle);
+      setSelectedPlanId((current) =>
+        current === 'plan_basic' || current === openSubscription.planId
+          ? openSubscription.planId
+          : current,
+      );
     }
   }, []);
 
@@ -87,11 +101,16 @@ export function useBillingDashboard() {
   }, [applySnapshot]);
 
   useEffect(() => {
+    checkoutKeyRef.current = null;
+  }, [cardForm, cycle, selectedPlanId]);
+
+  useEffect(() => {
     let cancelled = false;
 
     async function loadPreview() {
       if (!subscription || selectedPlanId === subscription.planId || planChangeBlocked) {
         setPreview(null);
+        setPreviewError(null);
         return;
       }
 
@@ -101,10 +120,12 @@ export function useBillingDashboard() {
         );
         if (!cancelled) {
           setPreview(nextPreview);
+          setPreviewError(null);
         }
       } catch (caught) {
         if (!cancelled) {
           setPreview(null);
+          setPreviewError(errorMessage(caught, 'Unable to preview the plan change.'));
           toast.error(errorMessage(caught, 'Unable to preview the plan change.'));
         }
       }
@@ -141,17 +162,31 @@ export function useBillingDashboard() {
   }
 
   async function subscribe() {
-    return runAction(async () => {
-      await apiRequest(apiPaths.subscribe, {
-        method: 'POST',
-        headers: jsonHeaders(crypto.randomUUID()),
-        body: JSON.stringify({
-          planId: selectedPlanId,
-          billingCycle: cycle,
-          card: parseCardForm(cardForm),
-        }),
-      });
+    if (!checkoutKeyRef.current) {
+      checkoutKeyRef.current = crypto.randomUUID();
+    }
+    const idempotencyKey = checkoutKeyRef.current;
+
+    const ok = await runAction(async () => {
+      try {
+        await apiRequest(apiPaths.subscribe, {
+          method: 'POST',
+          headers: jsonHeaders(idempotencyKey),
+          body: JSON.stringify({
+            planId: selectedPlanId,
+            billingCycle: cycle,
+            card: parseCardForm(cardForm),
+          }),
+        });
+        checkoutKeyRef.current = null;
+      } catch (caught) {
+        if (!shouldKeepIdempotencyKey(caught)) {
+          checkoutKeyRef.current = null;
+        }
+        throw caught;
+      }
     }, 'Subscription is active.');
+    return ok;
   }
 
   async function changePlan(planId = selectedPlanId) {
@@ -159,12 +194,28 @@ export function useBillingDashboard() {
     const targetPlan = findPlanById(plans, planId);
     const isDowngrade = Boolean(currentPlan && targetPlan && targetPlan.rank < currentPlan.rank);
 
+    if (planChangeTargetRef.current !== planId || !planChangeKeyRef.current) {
+      planChangeKeyRef.current = crypto.randomUUID();
+      planChangeTargetRef.current = planId;
+    }
+    const idempotencyKey = planChangeKeyRef.current;
+
     return runAction(async () => {
-      await apiRequest(apiPaths.changePlan(subscription.id), {
-        method: 'POST',
-        headers: jsonHeaders(crypto.randomUUID()),
-        body: JSON.stringify({ planId }),
-      });
+      try {
+        await apiRequest(apiPaths.changePlan(subscription.id), {
+          method: 'POST',
+          headers: jsonHeaders(idempotencyKey),
+          body: JSON.stringify({ planId }),
+        });
+        planChangeKeyRef.current = null;
+        planChangeTargetRef.current = null;
+      } catch (caught) {
+        if (!shouldKeepIdempotencyKey(caught)) {
+          planChangeKeyRef.current = null;
+          planChangeTargetRef.current = null;
+        }
+        throw caught;
+      }
     }, isDowngrade ? 'Downgrade scheduled for period end.' : 'Plan updated.');
   }
 
@@ -191,7 +242,7 @@ export function useBillingDashboard() {
   }
 
   async function simulate(days?: number) {
-    await runAction(async () => {
+    return runAction(async () => {
       await apiRequest(apiPaths.simulate, {
         method: 'POST',
         headers: jsonHeaders(),
@@ -217,6 +268,7 @@ export function useBillingDashboard() {
     paymentMethod,
     invoices,
     preview,
+    previewError,
     busy,
     loading,
     paymentModalOpen,

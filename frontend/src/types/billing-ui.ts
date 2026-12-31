@@ -40,6 +40,7 @@ export interface CancelSubscriptionCardProps {
 
 export interface BillingSimulationCardProps {
   busy: boolean;
+  hasSubscription: boolean;
   onSimulateNext: () => void;
   onAdvanceDays: () => void;
 }
@@ -92,6 +93,7 @@ export interface PlanCardProps {
 export interface CurrentSubscriptionCardProps {
   subscription: Subscription;
   plan: Plan | null;
+  pendingPlan: Plan | null;
   paymentMethod: PaymentMethod | null;
 }
 

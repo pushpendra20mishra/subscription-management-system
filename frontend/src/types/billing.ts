@@ -42,6 +42,7 @@ export interface Invoice {
 
 export interface PlanPreview {
   kind: PlanChangeKind;
+  nextPlanId: string;
   amountDueCents: number;
 }
 

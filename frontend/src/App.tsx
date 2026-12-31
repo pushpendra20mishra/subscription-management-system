@@ -16,11 +16,14 @@ import { findPlanById, isUpgrade } from '@/helpers/billing';
 import { useBillingDashboard } from '@/hooks/useBillingDashboard';
 import type { CancelMode } from '@/types';
 import type { PageTab } from '@/types/components';
-import { formatDate, formatUsd } from '@/utils/format';
+import { formatDate, formatUsd, planPriceCents } from '@/utils/format';
 
 type ConfirmRequest =
   | { kind: 'plan'; planId: string }
-  | { kind: 'cancel'; mode: CancelMode };
+  | { kind: 'cancel'; mode: CancelMode }
+  | { kind: 'simulate-next' }
+  | { kind: 'simulate-days' }
+  | { kind: 'subscribe' };
 
 export function App() {
   const billing = useBillingDashboard();
@@ -35,13 +38,6 @@ export function App() {
     setTab(billing.subscription ? 'subscription' : 'plans');
     setReady(true);
   }, [billing.loading, billing.subscription, ready]);
-
-  async function handleSubscribe() {
-    const ok = await billing.subscribe();
-    if (ok) {
-      setTab('subscription');
-    }
-  }
 
   function closeConfirm() {
     if (!billing.busy) {
@@ -67,6 +63,31 @@ export function App() {
       return;
     }
 
+    if (confirm.kind === 'simulate-next') {
+      const ok = await billing.simulate();
+      if (ok) {
+        setConfirm(null);
+      }
+      return;
+    }
+
+    if (confirm.kind === 'simulate-days') {
+      const ok = await billing.simulate(15);
+      if (ok) {
+        setConfirm(null);
+      }
+      return;
+    }
+
+    if (confirm.kind === 'subscribe') {
+      const ok = await billing.subscribe();
+      if (ok) {
+        setConfirm(null);
+        setTab('subscription');
+      }
+      return;
+    }
+
     const ok = await billing.cancel(confirm.mode);
     if (ok) {
       setConfirm(null);
@@ -82,7 +103,7 @@ export function App() {
     !confirmUpgrade ||
     (billing.preview?.kind === 'upgrade' &&
       confirm?.kind === 'plan' &&
-      billing.selectedPlanId === confirm.planId);
+      billing.preview.nextPlanId === confirm.planId);
 
   let confirmTitle = 'Confirm action';
   let confirmMessage = '';
@@ -94,9 +115,11 @@ export function App() {
     if (confirmUpgrade) {
       confirmTitle = 'Confirm upgrade';
       confirmLabel = 'Confirm upgrade';
-      confirmMessage = upgradePreviewReady
-        ? `Switch from ${billing.currentPlan.name} to ${confirmPlan.name} now. You will be charged ${formatUsd(billing.preview?.amountDueCents ?? 0)} for the rest of this billing period. The period still ends on ${periodEnd}.`
-        : 'Loading the upgrade charge...';
+      confirmMessage = billing.previewError
+        ? billing.previewError
+        : upgradePreviewReady
+          ? `Switch from ${billing.currentPlan.name} to ${confirmPlan.name} now. You will be charged ${formatUsd(billing.preview?.amountDueCents ?? 0)} for the rest of this billing period. The period still ends on ${periodEnd}.`
+          : 'Loading the upgrade charge...';
     } else {
       confirmTitle = 'Confirm downgrade';
       confirmLabel = 'Confirm downgrade';
@@ -121,6 +144,38 @@ export function App() {
     }
   }
 
+  if (confirm?.kind === 'simulate-next' && billing.subscription) {
+    const nextDate = formatDate(
+      billing.subscription.status === 'past_due' && billing.subscription.nextRetryAt
+        ? billing.subscription.nextRetryAt
+        : billing.subscription.currentPeriodEnd,
+    );
+    confirmTitle = 'Run next billing event';
+    confirmLabel = 'Run next billing event';
+    if (billing.subscription.status === 'past_due') {
+      confirmMessage = `Jump to ${nextDate} and retry the failed payment?`;
+    } else if (billing.subscription.cancelAtPeriodEnd) {
+      confirmMessage = `Jump to ${nextDate} and cancel this subscription at period end? No renewal charge is made.`;
+    } else {
+      confirmMessage = `Jump to ${nextDate} and process the next billing event? A renewal charge may be made.`;
+    }
+  }
+
+  if (confirm?.kind === 'simulate-days') {
+    confirmTitle = 'Advance 15 days';
+    confirmLabel = 'Advance 15 days';
+    confirmMessage = billing.subscription
+      ? 'Move the billing date forward 15 days and process any renewal, retry, or cancellation that becomes due.'
+      : 'Move the billing date forward 15 days. No subscription is active, so no payment will be charged.';
+  }
+
+  if (confirm?.kind === 'subscribe' && billing.selectedPlan) {
+    const amountCents = planPriceCents(billing.selectedPlan, billing.cycle);
+    confirmTitle = 'Confirm payment';
+    confirmLabel = `Pay ${formatUsd(amountCents)}`;
+    confirmMessage = `Subscribe to ${billing.selectedPlan.name} ${billing.cycle}? You will be charged ${formatUsd(amountCents)} now.`;
+  }
+
   return (
     <main className="page">
       <Toaster position="top-right" toastOptions={{ duration: 5000 }} />
@@ -137,6 +192,7 @@ export function App() {
               <CurrentSubscriptionCard
                 subscription={billing.subscription}
                 plan={billing.currentPlan}
+                pendingPlan={findPlanById(billing.plans, billing.subscription.pendingPlanId)}
                 paymentMethod={billing.paymentMethod}
               />
               {billing.paymentMethod ? (
@@ -182,7 +238,11 @@ export function App() {
               cardForm={billing.cardForm}
               busy={billing.busy}
               onCardChange={billing.setCardForm}
-              onSubmit={() => void handleSubscribe()}
+              onSubmit={() => {
+                if (billing.selectedPlan) {
+                  setConfirm({ kind: 'subscribe' });
+                }
+              }}
             />
           ) : null}
         </section>
@@ -198,8 +258,9 @@ export function App() {
         <section className="tab-panel" role="tabpanel" id="panel-simulation" aria-labelledby="tab-simulation">
           <BillingSimulationCard
             busy={billing.busy}
-            onSimulateNext={() => void billing.simulate()}
-            onAdvanceDays={() => void billing.simulate(15)}
+            hasSubscription={Boolean(billing.subscription)}
+            onSimulateNext={() => setConfirm({ kind: 'simulate-next' })}
+            onAdvanceDays={() => setConfirm({ kind: 'simulate-days' })}
           />
         </section>
       ) : null}

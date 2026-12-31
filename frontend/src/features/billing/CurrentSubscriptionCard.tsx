@@ -1,14 +1,16 @@
 import { Badge, Card } from '@/components/common';
-import { subscriptionStatusLabel, subscriptionStatusTone } from '@/helpers/billing';
+import { nextBillingMetric, subscriptionStatusLabel, subscriptionStatusTone } from '@/helpers/billing';
 import type { CurrentSubscriptionCardProps } from '@/types/billing-ui';
 import { formatBrand, formatCyclePrice, formatDate, planPriceCents } from '@/utils/format';
 
 export function CurrentSubscriptionCard({
   subscription,
   plan,
+  pendingPlan,
   paymentMethod,
 }: CurrentSubscriptionCardProps) {
   const amount = plan ? planPriceCents(plan, subscription.billingCycle) : 0;
+  const nextDate = nextBillingMetric(subscription);
 
   return (
     <Card className="subscription-banner">
@@ -28,10 +30,13 @@ export function CurrentSubscriptionCard({
           <p className="metric-value">{formatCyclePrice(amount, subscription.billingCycle)}</p>
         </div>
         <div>
-          <p className="metric-label">Next billing date</p>
-          <p className="metric-value">{formatDate(subscription.currentPeriodEnd)}</p>
+          <p className="metric-label">{nextDate.label}</p>
+          <p className="metric-value">{formatDate(nextDate.date)}</p>
         </div>
       </div>
+      {pendingPlan ? (
+        <p className="notice">Downgrade to {pendingPlan.name} is scheduled for the next renewal.</p>
+      ) : null}
       <p className="muted">
         {paymentMethod
           ? `${formatBrand(paymentMethod.brand)} •••• ${paymentMethod.last4}`

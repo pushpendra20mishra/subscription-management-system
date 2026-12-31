@@ -24,6 +24,16 @@ export function invoiceStatusLabel(status: InvoiceStatus): string {
   return status === 'paid' ? 'Paid' : 'Failed';
 }
 
+export function nextBillingMetric(subscription: Subscription): { label: string; date: string } {
+  if (subscription.status === 'past_due' && subscription.nextRetryAt) {
+    return { label: 'Next retry date', date: subscription.nextRetryAt };
+  }
+  if (subscription.cancelAtPeriodEnd) {
+    return { label: 'Access until', date: subscription.currentPeriodEnd };
+  }
+  return { label: 'Next billing date', date: subscription.currentPeriodEnd };
+}
+
 export function isUpgrade(target: Plan | null, current: Plan | null): boolean {
   return Boolean(target && current && target.rank > current.rank);
 }
