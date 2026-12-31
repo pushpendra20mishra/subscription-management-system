@@ -9,12 +9,13 @@ async function main(): Promise<void> {
   await seed(pool);
 
   const app = createApp(pool);
+
   app.listen(config.port, () => {
     console.log(`API listening on http://localhost:${config.port}`);
   });
 }
 
 main().catch((error: unknown) => {
-  console.error(error);
+  console.error("Failed to start API:", error);
   process.exit(1);
 });
