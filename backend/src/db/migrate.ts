@@ -23,9 +23,19 @@ function resolveSchemaPath(): string {
   return found;
 }
 
+const MIGRATE_LOCK_ID = 87423001;
+
 export async function migrate(db: Pool = pool): Promise<void> {
   const schema = fs.readFileSync(resolveSchemaPath(), 'utf8');
-  await db.query(schema);
+  const client = await db.connect();
+
+  try {
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATE_LOCK_ID]);
+    await client.query(schema);
+  } finally {
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATE_LOCK_ID]);
+    client.release();
+  }
 }
 
 if (isDirectRun(import.meta.url)) {
